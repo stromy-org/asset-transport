@@ -15,7 +15,9 @@ durable record beside them:
 - the workspace-storage primitives (:func:`ensure_folder`, :func:`create_file_once`,
   :func:`get_file_metadata`, :func:`read_file`, :func:`list_children`) — safe
   read / list / create-only Drive operations for an immutable, client-readable
-  project ledger. The ledger is create-only **by design** (immutability makes a
+  project ledger, plus :func:`delete_item` and :func:`move_item`, which change
+  an existing item only when it still carries the eTag the caller previewed.
+  The ledger is create-only **by design** (immutability makes a
   retry a no-op), not because Graph lacks a conditional write — it has one, and
   :func:`deliver_artifact` uses it as the co-edit guard (``base_version`` /
   ``base_sha256`` / ``force``, refusing with a :class:`StaleBaseConflict`).
@@ -39,6 +41,8 @@ from .delivery import (
     FileVersionInfo,
     GraphRequestError,
     IdempotencyCollision,
+    ItemChanged,
+    NameTaken,
     OutputStoreError,
     SharePointFileRef,
     SharePointLockedError,
@@ -49,6 +53,7 @@ from .delivery import (
     WorkspaceStorageError,
     cancel_upload_session,
     create_file_once,
+    delete_item,
     deliver,
     deliver_artifact,
     deliver_to_sharepoint,
@@ -56,6 +61,7 @@ from .delivery import (
     get_file_metadata,
     list_children,
     list_file_versions,
+    move_item,
     push_to_url,
     read_file,
     validate_upload_target,
@@ -89,6 +95,8 @@ __all__ = [
     "FileVersionInfo",
     "GraphRequestError",
     "IdempotencyCollision",
+    "ItemChanged",
+    "NameTaken",
     "OutputStoreError",
     "SharePointFileRef",
     "SharePointLockedError",
@@ -108,9 +116,11 @@ __all__ = [
     "mint_download_url",
     "publish_artifact",
     "deliver_to_sharepoint",
+    "delete_item",
     "ensure_folder",
     "get_file_metadata",
     "list_children",
+    "move_item",
     "list_file_versions",
     "push_to_url",
     "read_file",

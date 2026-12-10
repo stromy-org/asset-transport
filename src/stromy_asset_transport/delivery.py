@@ -950,7 +950,7 @@ def _graph_call(
         headers["Content-Type"] = content_type
     if if_match:
         headers["If-Match"] = if_match
-    if data is not None and method in ("POST", "PUT"):
+    if data is not None and method in ("POST", "PUT", "PATCH"):
         headers["Content-Length"] = str(len(data))
     req = urllib_request.Request(url, data=data, headers=headers, method=method)  # noqa: S310
     try:
@@ -1784,6 +1784,14 @@ class IdempotencyCollision(WorkspaceStorageError):
     """
 
 
+class ItemChanged(WorkspaceStorageError):
+    """The item no longer carries the eTag the caller previewed; nothing was changed."""
+
+
+class NameTaken(WorkspaceStorageError):
+    """A move or rename would land on a name that already exists; nothing was changed."""
+
+
 #: Statuses that mean "someone else holds it / slow down", i.e. worth retrying.
 #: The bounded policy itself (`_SHAREPOINT_LOCK_RETRY_DELAYS`: 2s, 5s, 15s across
 #: at most four attempts) and the `_sleep` seam are shared with the write path —
@@ -1879,6 +1887,12 @@ class DriveItemInfo:
     created_at: str | None
     is_folder: bool
     size: int | None = None
+    #: Direct children of a folder (Graph ``folder.childCount``); ``None`` for a file.
+    child_count: int | None = None
+    last_modified_at: str | None = None
+    #: True when an application (a Stromy service) wrote the item last, False when a
+    #: person did, None when Graph did not say. No name or address is kept.
+    last_modified_by_app: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -1917,6 +1931,16 @@ def _version_info(payload: dict[str, object]) -> FileVersionInfo:
 
 
 def _item_info(payload: dict[str, object]) -> DriveItemInfo:
+    folder = payload.get("folder")
+    child_count = _as_int(cast("dict[str, object]", folder).get("childCount")) if isinstance(folder, dict) else None
+    modified_by = payload.get("lastModifiedBy")
+    by_app: bool | None = None
+    if isinstance(modified_by, dict):
+        actor = cast("dict[str, object]", modified_by)
+        if "user" in actor:
+            by_app = False
+        elif "application" in actor:
+            by_app = True
     return DriveItemInfo(
         id=_as_str(payload.get("id")) or "",
         name=_as_str(payload.get("name")) or "",
@@ -1925,6 +1949,9 @@ def _item_info(payload: dict[str, object]) -> DriveItemInfo:
         created_at=_as_str(payload.get("createdDateTime")),
         is_folder="folder" in payload,
         size=_as_int(payload.get("size")),
+        child_count=child_count,
+        last_modified_at=_as_str(payload.get("lastModifiedDateTime")),
+        last_modified_by_app=by_app,
     )
 
 
@@ -2296,4 +2323,110 @@ def create_file_once(
         )
     if resp.status >= 400:
         raise GraphRequestError(f"create of {ref.path} → HTTP {resp.status}", status_code=resp.status)
+    return _item_info(resp.json)
+
+
+def _current_item(ref: SharePointFileRef, *, token: str, drive_id: str) -> DriveItemInfo:
+    url = _path_url(drive_id, (*_base_segments(ref.target), *ref.segments))
+    resp = _call_with_contention_retry(f"metadata read of {ref.path}", lambda: _graph_call(url, token=token))
+    if resp.status == 404:
+        raise FileNotFound(str(ref.path))
+    if resp.status >= 400:
+        raise GraphRequestError(f"metadata read of {ref.path} → HTTP {resp.status}", status_code=resp.status)
+    return _item_info(resp.json)
+
+
+def delete_item(ref: SharePointFileRef, *, expected_etag: str) -> DriveItemInfo:
+    """Move one file or folder to the site's recycle bin, only if it is unchanged.
+
+    ``expected_etag`` is the eTag the caller showed the person before they agreed.
+    The item is re-read first and the delete carries ``If-Match``, so an item that
+    changed in between raises :class:`ItemChanged` and nothing is deleted. Graph's
+    ``DELETE`` on a drive item moves it (and, for a folder, everything in it) to the
+    recycle bin, where it can be restored; this function never empties the bin.
+    Returns the item as it was just before the delete.
+    """
+    if not expected_etag:
+        raise ValueError("delete_item needs the eTag the caller previewed")
+    _require_allowed(ref.target)
+    token = _graph_token()
+    drive_id = _resolve_drive_id(ref.target, token)
+    item = _current_item(ref, token=token, drive_id=drive_id)
+    if item.etag != expected_etag:
+        raise ItemChanged(f"{ref.path} changed since it was previewed")
+    url = f"{_GRAPH_BASE}/drives/{drive_id}/items/{item.id}"
+    resp = _call_with_contention_retry(
+        f"delete of {ref.path}",
+        lambda: _graph_call(url, token=token, method="DELETE", if_match=expected_etag),
+    )
+    if resp.status == 412:
+        raise ItemChanged(f"{ref.path} changed since it was previewed")
+    if resp.status == 404:
+        raise FileNotFound(str(ref.path))
+    if resp.status >= 400:
+        raise GraphRequestError(f"delete of {ref.path} → HTTP {resp.status}", status_code=resp.status)
+    return item
+
+
+def move_item(
+    ref: SharePointFileRef,
+    *,
+    expected_etag: str,
+    new_parent: Sequence[str] | None = None,
+    new_name: str | None = None,
+) -> DriveItemInfo:
+    """Move and/or rename one item inside the same target, only if it is unchanged.
+
+    ``new_parent`` is a folder path relative to the target's base path (``()`` is
+    the base folder itself) and must already exist as a folder; ``new_name`` is a
+    single safe segment. At least one must be given. The ``PATCH`` carries
+    ``If-Match`` and ``conflictBehavior: fail``: a changed item raises
+    :class:`ItemChanged`, an existing name at the destination raises
+    :class:`NameTaken`, and in both cases nothing moved. Moving keeps the item's
+    version history.
+    """
+    if not expected_etag:
+        raise ValueError("move_item needs the eTag the caller previewed")
+    if new_parent is None and new_name is None:
+        raise ValueError("move_item needs new_parent, new_name or both")
+    name = _validate_segment(new_name) if new_name is not None else None
+    parent_segments = _validate_segments(new_parent) if new_parent is not None else None
+    _require_allowed(ref.target)
+    token = _graph_token()
+    drive_id = _resolve_drive_id(ref.target, token)
+    item = _current_item(ref, token=token, drive_id=drive_id)
+    if item.etag != expected_etag:
+        raise ItemChanged(f"{ref.path} changed since it was previewed")
+    body: dict[str, object] = {"@microsoft.graph.conflictBehavior": "fail"}
+    if name is not None:
+        body["name"] = name
+    if parent_segments is not None:
+        parent_url = _path_url(drive_id, (*_base_segments(ref.target), *parent_segments))
+        probe = _call_with_contention_retry(
+            "resolving the destination folder", lambda: _graph_call(parent_url, token=token)
+        )
+        if probe.status == 404:
+            raise FileNotFound("/".join(parent_segments) or "<base folder>")
+        if probe.status >= 400:
+            raise GraphRequestError(f"resolving the destination → HTTP {probe.status}", status_code=probe.status)
+        parent = _item_info(probe.json)
+        if not parent.is_folder:
+            raise GraphRequestError(f"{'/'.join(parent_segments)} is a file, not a folder")
+        body["parentReference"] = {"id": parent.id}
+    url = f"{_GRAPH_BASE}/drives/{drive_id}/items/{item.id}"
+    payload = json.dumps(body).encode("utf-8")
+    resp = _call_with_contention_retry(
+        f"move of {ref.path}",
+        lambda: _graph_call(
+            url, token=token, method="PATCH", data=payload, content_type="application/json", if_match=expected_etag
+        ),
+    )
+    if resp.status == 412:
+        raise ItemChanged(f"{ref.path} changed since it was previewed")
+    if resp.status == 409:
+        raise NameTaken(f"the destination already holds an item named {name or item.name!r}")
+    if resp.status == 404:
+        raise FileNotFound(str(ref.path))
+    if resp.status >= 400:
+        raise GraphRequestError(f"move of {ref.path} → HTTP {resp.status}", status_code=resp.status)
     return _item_info(resp.json)
