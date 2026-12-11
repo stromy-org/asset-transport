@@ -23,6 +23,11 @@ seed_required() {
   for f in .github/test-contract.yml; do
     [ -e "$f" ] || missing+=("$f")
   done
+  # The shared CI requires a workflow-lint baseline once a test contract is adopted
+  # and reads either path; a library with neither fails its first CI closed.
+  if [ ! -e .github/workflow-lint/baseline.json ] && [ ! -e scripts/ci/workflow-lint-baseline.json ]; then
+    missing+=(.github/workflow-lint/baseline.json)
+  fi
   [ "${#missing[@]}" -eq 0 ] && return 0
   src=$(awk '/^_src_path:/{print $2}' .copier-answers.yml | tr -d "\"'")
   ref=$(awk '/^_commit:/{print $2}' .copier-answers.yml)

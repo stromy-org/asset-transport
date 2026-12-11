@@ -41,6 +41,7 @@ dev = [
     "ruff>=0.4",
     "pyright>=1.1",
     "stromy-asset-transport[azure]",
+    "stromy-test-support",
 ]
 
 
@@ -77,3 +78,6 @@ markers = [
     "real_urlopen: Drives a genuine local HTTP server; keeps the real urllib transport",
     # Add `requires_<dep>` markers as you add optional-dependency-gated tests.
 ]
+
+[tool.uv.sources]
+stromy-test-support = { git = "https://github.com/stromy-org/stromy-test-support.git", tag = "v0.2.0" }
