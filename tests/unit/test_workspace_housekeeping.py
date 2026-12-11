@@ -43,7 +43,11 @@ class FakeGraph:
             "name": path.rsplit("/", 1)[-1],
             "eTag": etag,
             "lastModifiedDateTime": "2026-12-10T10:00:00Z",
-            "lastModifiedBy": {"application": {"displayName": "svc"}} if by_app else {"user": {"displayName": "Zach"}},
+            "lastModifiedBy": (
+                {"application": {"displayName": "svc", "id": "app-1"}, "user": {"displayName": "SharePoint App"}}
+                if by_app
+                else {"user": {"displayName": "Zach", "id": "user-1", "email": "z@example.com"}}
+            ),
             **({"folder": {"childCount": 3}} if folder else {"file": {}, "size": 12}),
         }
 

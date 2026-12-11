@@ -1937,7 +1937,12 @@ def _item_info(payload: dict[str, object]) -> DriveItemInfo:
     by_app: bool | None = None
     if isinstance(modified_by, dict):
         actor = cast("dict[str, object]", modified_by)
-        if "user" in actor:
+        user = actor.get("user")
+        user_fields = cast("dict[str, object]", user) if isinstance(user, dict) else {}
+        # An app-only write carries the application AND a placeholder user that has a
+        # display name ("SharePoint App", localised) but no id or email; a person has
+        # an id. Measured on stromy-format-mcp writes 2026-12-11 (ORG-PLAN-825).
+        if user_fields.get("id") or user_fields.get("email"):
             by_app = False
         elif "application" in actor:
             by_app = True
