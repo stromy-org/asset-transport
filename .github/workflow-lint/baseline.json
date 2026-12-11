@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "versions": {
+    "actionlint": "1.7.12",
+    "zizmor": "1.30.1",
+    "shellcheck": "0.11.0"
+  },
+  "holds": [
+    {
+      "finding": {
+        "tool": "zizmor",
+        "rule": "artipacked",
+        "path": ".github/workflows/ci.yml",
+        "route": [
+          {
+            "Key": "jobs"
+          },
+          {
+            "Key": "python-ci"
+          },
+          {
+            "Key": "steps"
+          },
+          {
+            "Index": 0
+          }
+        ],
+        "severity": "Medium",
+        "fragment_sha256": "2310d062fbfe2da07761853251485a1304f38b34f610290356f28a3c5f3ec000",
+        "diagnostic_sha256": "81a1ca9db6d1b8e78592d3ba2b9ed4261e27da7e3512a765e4706a51aadfa367"
+      },
+      "count": 1,
+      "owner": "stromy-org/python-library-template",
+      "reason": "Inherited checkout authentication remains for existing release and upgrade paths; this exact finding grants no new scope.",
+      "backlog_ref": "ORG-438",
+      "expires": "2027-01-01T00:00:00Z"
+    },
+    {
+      "finding": {
+        "tool": "zizmor",
+        "rule": "artipacked",
+        "path": ".github/workflows/org-core.yml",
+        "route": [
+          {
+            "Key": "jobs"
+          },
+          {
+            "Key": "org-core"
+          },
+          {
+            "Key": "steps"
+          },
+          {
+            "Index": 0
+          }
+        ],
+        "severity": "Medium",
+        "fragment_sha256": "d6e6dd79b38aac842f241aa9dd522887c45870d624fe4193fc3c3978acbd70fb",
+        "diagnostic_sha256": "5019255778c7bc666fd5ea49c935ec77eb6bde66d7b5de88c4f1a583184c5333"
+      },
+      "count": 1,
+      "owner": "stromy-org/python-library-template",
+      "reason": "Inherited checkout authentication remains for existing release and upgrade paths; this exact finding grants no new scope.",
+      "backlog_ref": "ORG-438",
+      "expires": "2027-01-01T00:00:00Z"
+    }
+  ]
+}
