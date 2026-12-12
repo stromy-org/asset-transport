@@ -99,11 +99,15 @@
         "source_inputs": {"$ref": "#/$defs/paths"},
         "required": {"type": "boolean"},
         "minimum_executed": {"type": "integer", "minimum": 0},
+        "budget": {"type": "integer", "minimum": 1},
+        "runaway_limit": {"type": "integer", "minimum": 1},
+        "peak_mib": {"type": "integer", "minimum": 1},
         "execution_step": {"enum": ["tests", "contract", "browser", "node"]},
         "exclusion_reason": {"type": "string", "minLength": 1},
         "receiver": {"type": "string", "minLength": 1},
         "units": {"$ref": "#/$defs/units"}
       },
+      "dependentRequired": {"runaway_limit": ["budget"]},
       "allOf": [
         {"if": {"properties": {"required": {"const": true}}},
          "then": {"properties": {"minimum_executed": {"minimum": 1}}}},

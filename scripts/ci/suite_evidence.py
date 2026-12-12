@@ -31,6 +31,8 @@ else:
     )
 
 CI_INPUTS = (".github/test-contract.yml",)
+# How old suite evidence may be; the canary dispatcher imports this one constant.
+EVIDENCE_WINDOW_SECONDS = 7 * 86400
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 
@@ -93,8 +95,13 @@ def merged_checkout(value, *, repo, code_sha, tree_sha, run, merged_pr, tested_c
 
 
 def validate(value, contract, *, repo, code_sha, tree_sha, checker_sha, run, now=None,
-             merged_pr=None, tested_commit=None, job=None):
-    """Independent source/run observations qualify counts, never job conclusions."""
+             merged_pr=None, tested_commit=None, job=None, dispatch=None):
+    """Independent source/run observations qualify counts, never job conclusions.
+
+    `dispatch` (ORG-627) names the one repository_dispatch type a canary
+    proof may read as a push on the default branch; every other caller
+    leaves it None and keeps push or pull_request only.
+    """
     now = now or datetime.now(UTC)
     fields = {"schema_version", "repo", "code_sha", "consumer_tree", "checker_sha", "producer",
               "timestamp", "contract_digest", "suite_ids", "suite_counts", "result"}
@@ -117,7 +124,10 @@ def validate(value, contract, *, repo, code_sha, tree_sha, checker_sha, run, now
         raise ValueError("suite artifact source identity differs")
     if (not isinstance(run, dict) or type(run.get("id")) is not int or run["id"] < 1
             or type(run.get("run_attempt")) is not int or run["run_attempt"] < 1
-            or run.get("event") not in {"push", "pull_request"} or run.get("status") != "completed"
+            or (run.get("event") not in {"push", "pull_request"}
+                and not (dispatch is not None and run.get("event") == "repository_dispatch"
+                         and run.get("display_title") == dispatch))
+            or run.get("status") != "completed"
             or run.get("conclusion") != "success"
             or not isinstance(run.get("repository"), dict)
             or run["repository"].get("full_name") != repo
@@ -142,7 +152,7 @@ def validate(value, contract, *, repo, code_sha, tree_sha, checker_sha, run, now
     if called != checker_sha:
         raise ValueError("suite artifact differs from native called checker")
     instant = datetime.fromisoformat(value["timestamp"])
-    if instant.tzinfo is None or not 0 <= (now - instant).total_seconds() <= 7 * 86400:
+    if instant.tzinfo is None or not 0 <= (now - instant).total_seconds() <= EVIDENCE_WINDOW_SECONDS:
         raise ValueError("suite artifact stale or future")
     canonical = json.dumps(contract, sort_keys=True, separators=(",", ":")).encode()
     if value["contract_digest"] != hashlib.sha256(canonical).hexdigest():
@@ -198,9 +208,9 @@ def record(repo, checker, reports, *, env=None, now=None, job=None, channel_poli
         raise ValueError("execution contract differs from immutable source")
     contract = load_contract(repo)
     if __package__:
-        from .native_producer import channel_parts, channel_release, declaration, part_suites, recipe
+        from .native_producer import channel_part_refs, channel_release, declaration, part_suites, recipe
     else:
-        from native_producer import channel_parts, channel_release, declaration, part_suites, recipe
+        from native_producer import channel_part_refs, channel_release, declaration, part_suites, recipe
     declared = recipe(contract) if contract is not None else None
     multi = declared is not None and declared['format'] == 'owning-workflow-v2'
     if multi:
@@ -219,10 +229,12 @@ def record(repo, checker, reports, *, env=None, now=None, job=None, channel_poli
             raise ValueError('owning caller source unavailable')
         snapshot = {'files': {workflow: raw.stdout.decode()}}
         declaration(snapshot, contract)
-        if job in channel_parts(snapshot, declared):
+        channel_refs = channel_part_refs(snapshot, declared)
+        if job in channel_refs:
             # The executing checker must be the published release the live
-            # channel records name; a missing policy is unresolvable, not a pass.
-            channel_release(channel_policy, checker_sha)
+            # channel records name (`@ci-canary`: the record's current release,
+            # ORG-PLAN-557 C11); a missing policy is unresolvable, not a pass.
+            channel_release(channel_policy, checker_sha, ref=channel_refs[job])
     suites = owning_suites(contract, slug, job=job)
     bindings = {}
     if multi:
@@ -377,6 +389,11 @@ def unit_outcomes(report, units, *, scope=None, kind="pytest-file"):
 
 
 def main():
+    if __package__:
+        from .native_producer import CanaryReleaseMismatch
+    else:
+        from native_producer import CanaryReleaseMismatch
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path.cwd())
     parser.add_argument("--checker", type=Path, required=True)
@@ -385,8 +402,21 @@ def main():
     parser.add_argument('--job', help='declared owning-workflow-v2 native job identity')
     parser.add_argument('--channel-policy', type=Path,
                         help='live checkout of the shared-CI channel records (maintenance/ci-*.json)')
+    parser.add_argument("--refusal-output", type=Path)
     args = parser.parse_args()
-    value = record(args.repo, args.checker, args.junit, job=args.job, channel_policy=args.channel_policy)
+    try:
+        value = record(args.repo, args.checker, args.junit, job=args.job, channel_policy=args.channel_policy)
+    except CanaryReleaseMismatch as refusal:
+        if args.refusal_output is not None:
+            evidence = {"schema": 1, "check": "native_producer.canary_release",
+                        "repo": os.environ["GITHUB_REPOSITORY"], "code_sha": os.environ["GITHUB_SHA"],
+                        "run": int(os.environ["GITHUB_RUN_ID"]), "attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]),
+                        "job": args.job, "checked_sha": refusal.checked_sha, "recorded_sha": refusal.recorded_sha}
+            with args.refusal_output.open("x") as output:
+                json.dump(evidence, output)
+            with open(os.environ["GITHUB_OUTPUT"], "a") as outputs:
+                print(f"refusal={args.refusal_output}", file=outputs)
+        raise
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(value, sort_keys=True, indent=2) + "\n")
     print("suite-evidence: actual source/run-bound counts retained")
