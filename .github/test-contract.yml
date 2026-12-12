@@ -9,6 +9,8 @@ suites:
     required: true
     minimum_executed: 176
     execution_step: tests
+    budget: 60
+    runaway_limit: 180
   - id: contract
     owner: stromy-org/asset-transport
     tier: deterministic
@@ -18,3 +20,5 @@ suites:
     required: true
     minimum_executed: 11
     execution_step: contract
+    budget: 60
+    runaway_limit: 180
