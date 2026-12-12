@@ -28,10 +28,13 @@ IDENTITY = re.compile(r'[A-Za-z_][A-Za-z0-9_-]{0,99}\Z')
 WORKFLOW = re.compile(r'\.github/workflows/[A-Za-z0-9_-]+\.ya?ml\Z')
 PYTHON_WORKFLOW = 'stromy-org/stromy-org/.github/workflows/ci-python.yml'
 CHANNEL_REF = 'ci-stable'
+# ORG-PLAN-557 C11: the forward-only canary channel; its target is the record's `current`.
+CANARY_REF = 'ci-canary'
+CANARY_RECORDS = ('maintenance/ci-canary-channel.json', 'maintenance/ci-release.json')
 CHANNEL_RECORDS = ('maintenance/ci-channel.json', 'maintenance/ci-release.json')
 RELEASE_TAG = re.compile(r'ci-v[1-9][0-9]*(?:\.[1-9][0-9]*)?\Z')
 # A full SHA, an immutable release tag, or the ruleset-protected channel branch.
-PYTHON_CALLER = re.compile(re.escape(PYTHON_WORKFLOW) + r'@(?:[a-f0-9]{40}|ci-v[1-9][0-9]*|ci-stable)\Z')
+PYTHON_CALLER = re.compile(re.escape(PYTHON_WORKFLOW) + r'@(?:[a-f0-9]{40}|ci-v[1-9][0-9]*|ci-stable|ci-canary)\Z')
 PYTHON_REPORTS ={'tests': ('Tests', 'ci-tests.xml'), 'contract': ('Contract tests', 'ci-contract.xml')}
 MAX_PARTS = 16
 
@@ -254,12 +257,73 @@ def channel_parts(snapshot: dict[str, Any], value: dict[str, Any] | None) -> set
 
     workflow = yaml.load(snapshot["files"].get(value["workflow"], ""), Loader=UniqueLoader)
     jobs = workflow.get("jobs") if isinstance(workflow, dict) else {}
-    return {identity for identity, part in value['jobs'].items()
-            if 'reusable_workflow' in part and isinstance(jobs, dict) and isinstance(jobs.get(identity), dict)
-            and jobs[identity].get('uses') == PYTHON_WORKFLOW + '@' + CHANNEL_REF}
+    return set(channel_part_refs(snapshot, value, jobs))
 
 
-def channel_release(policy: Path | None, sha: str) -> dict[str, str]:
+def channel_part_refs(snapshot: dict[str, Any], value: dict[str, Any] | None, jobs=None) -> dict[str, str]:
+    """{job identity: channel ref} for shared parts calling `@ci-stable` or `@ci-canary`."""
+    if value is None or value['format'] != 'owning-workflow-v2':
+        return {}
+    if jobs is None:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from workflow_yaml import UniqueLoader, yaml
+
+        workflow = yaml.load(snapshot["files"].get(value["workflow"], ""), Loader=UniqueLoader)
+        jobs = workflow.get("jobs") if isinstance(workflow, dict) else {}
+    refs = {}
+    for identity, part in value['jobs'].items():
+        job = jobs.get(identity) if isinstance(jobs, dict) else None
+        if 'reusable_workflow' not in part or not isinstance(job, dict):
+            continue
+        for ref in (CHANNEL_REF, CANARY_REF):
+            if job.get('uses') == PYTHON_WORKFLOW + '@' + ref:
+                refs[identity] = ref
+    return refs
+
+
+class CanaryReleaseMismatch(ValueError):
+    """Both release identities were readable and their inequality refused the recorder."""
+
+    def __init__(self, checked_sha: str, recorded_sha: str, *, check: str = "native_producer.canary_release"):
+        self.check = check
+        super().__init__("shared Python canary caller does not resolve to the current release")
+        self.checked_sha = checked_sha
+        self.recorded_sha = recorded_sha
+
+
+def canary_release(policy: Path | None, sha: str) -> dict[str, str]:
+    """`@ci-canary`: the executing checker must be the record's `current` release (C11)."""
+    unavailable = ValueError('shared Python canary caller does not resolve to the current release')
+    if policy is None:
+        raise unavailable
+    rows = []
+    for name in CANARY_RECORDS:
+        path = Path(policy) / name
+        try:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > 64_000:
+                raise unavailable
+            rows.append(json.loads(path.read_text()))
+        except (OSError, ValueError):
+            raise unavailable from None
+    config, release = rows
+    if (not isinstance(config, dict)
+            or set(config) != {'schema', 'ref', 'ruleset_id', 'app_id', 'ruleset_updated_at'}
+            or config['schema'] != 1 or config['ref'] != CANARY_REF
+            or any(type(config[key]) is not int or config[key] < 1 for key in ('ruleset_id', 'app_id'))
+            or not isinstance(config['ruleset_updated_at'], str)):
+        raise unavailable
+    current = release.get('current') if isinstance(release, dict) else None
+    if (not isinstance(current, dict) or set(current) != {'tag', 'sha'}
+            or not isinstance(current['tag'], str) or not RELEASE_TAG.fullmatch(current['tag'])
+            or not isinstance(current['sha'], str) or not re.fullmatch(r'[0-9a-f]{40}', current['sha'])
+            or not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}', sha)):
+        raise unavailable
+    if sha != current['sha']:
+        raise CanaryReleaseMismatch(sha, current['sha'])
+    return {'tag': current['tag'], 'sha': current['sha']}
+
+
+def channel_release(policy: Path | None, sha: str, *, ref: str = CHANNEL_REF) -> dict[str, str]:
     """Resolve the protected channel to one published release, or raise.
 
     Reads the same two records the R8 channel rule admits through
@@ -267,6 +331,10 @@ def channel_release(policy: Path | None, sha: str) -> dict[str, str]:
     and the mover's `channel: {tag, sha}` entry naming the current or previous
     published release. The executing checker commit must be that release.
     """
+    if ref == CANARY_REF:
+        return canary_release(policy, sha)
+    if ref != CHANNEL_REF:
+        raise ValueError('shared Python channel caller names an unknown channel')
     unavailable = ValueError('shared Python channel caller does not resolve to a published release')
     if policy is None:
         raise unavailable
@@ -354,9 +422,10 @@ def checker(contract: dict[str, Any], run: dict[str, Any], *, repo: str, code_sh
                 # A tag spelled like the channel escapes its branch ruleset.
                 for row in run['referenced_workflows']:
                     path, _, ref = row['path'].partition('@')
-                    if (path == PYTHON_WORKFLOW and ref.rpartition('/')[2] == CHANNEL_REF
-                            and ref not in {CHANNEL_REF, 'refs/heads/' + CHANNEL_REF}):
-                        raise ValueError('shared Python channel caller is not the protected channel branch')
+                    for channel in (CHANNEL_REF, CANARY_REF):
+                        if (path == PYTHON_WORKFLOW and ref.rpartition('/')[2] == channel
+                                and ref not in {channel, 'refs/heads/' + channel}):
+                            raise ValueError('shared Python channel caller is not the protected channel branch')
                 return called
         # This format executes the consumer's own committed checker. A tested
         # PR merge is qualified separately by its parents and identical tree.

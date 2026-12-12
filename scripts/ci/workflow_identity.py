@@ -29,15 +29,41 @@ LIVE_CONTRACT_DATA = ("scripts/skill-health-manifest.json",)
 # Published resolvers predate channel engine refs. Recognize their exact bytes
 # only at observed immutable sources; current render changes must not make a
 # frozen release's inventory unknowable. All mount checks still run.
+# Every published ci-vN whose bytes differ from the current render is listed
+# (each was proven equal to render_bootstrap() at its own commit). Changing the
+# generator freezes the outgoing digest for every release carrying it, in the
+# same change: test_ci_workflow_identity's current-render tripwire enforces it.
 FROZEN_CHECKER_BOOTSTRAPS = {
+    # ci-v1
     '3b43e72210fa1a2d6b6c7a8a223dba2e970a500b':
         '422811368363234e0396a5eea07ab34e91d9f47cf780c875f28dfc7866a6ed96',
+    # ci-v2
+    'd14817f47e46276927c7f817f420d3fb58cd5298':
+        '422811368363234e0396a5eea07ab34e91d9f47cf780c875f28dfc7866a6ed96',
+    # ci-v3
+    '13af73f6c2a2da4143342d8c2d9cadb352069c63':
+        '422811368363234e0396a5eea07ab34e91d9f47cf780c875f28dfc7866a6ed96',
+    # ci-v4
+    '7ed9d90a0e4059671a5fa212dfde39425d911c84':
+        '422811368363234e0396a5eea07ab34e91d9f47cf780c875f28dfc7866a6ed96',
+    # ci-v5
     '1f2f20e190140a6e1e8ac266271fd702c1a164ea':
         '422811368363234e0396a5eea07ab34e91d9f47cf780c875f28dfc7866a6ed96',
+    # ci-v6
     '62044aadf97caa7360d4bb24dc50cf7e0a77d703':
         '422811368363234e0396a5eea07ab34e91d9f47cf780c875f28dfc7866a6ed96',
+    # ci-v7
     '9175bec6b3edccd9b6aef74ee3fa4c8f38e6e47a':
         '422811368363234e0396a5eea07ab34e91d9f47cf780c875f28dfc7866a6ed96',
+    # ci-v8
+    'aa2a210721a0a2dd50cd06bc87535504b71af7f7':
+        '8c3c3f6a8a531a29b4eacf614a05496da087425c585f1de12879d63c2f4088fc',
+    # ci-v9
+    '7b5f14bcdaf119e2987df8749788bac54b0bf750':
+        '8c3c3f6a8a531a29b4eacf614a05496da087425c585f1de12879d63c2f4088fc',
+    # ci-v10
+    'df25a6607e2ef2209bd79fcedc68c80633a66613':
+        '8c3c3f6a8a531a29b4eacf614a05496da087425c585f1de12879d63c2f4088fc',
 }
 
 
@@ -83,11 +109,11 @@ def bootstrap():
     sha = resolve(json.loads(response.stdout), repo=repo, run_id=run_id, workflow=workflow)
     expected = os.environ.get("CHECKER_EXPECTED_REF")
     if expected:
-        if expected != 'ci-stable' and not re.fullmatch(r"(?:copier-fleet-v[1-9][0-9]*|ci-v[1-9][0-9]*(?:\.[1-9][0-9]*)?)", expected):
+        if expected not in {'ci-stable', 'ci-canary'} and not re.fullmatch(r"(?:copier-fleet-v[1-9][0-9]*|ci-v[1-9][0-9]*(?:\.[1-9][0-9]*)?)", expected):
             raise ValueError("engine ref is not a registered release or CI channel")
         rows = json.loads(response.stdout)["referenced_workflows"]
         match = next(row for row in rows if row["path"].partition("@")[0] == workflow)
-        namespace = 'refs/heads/' if expected == 'ci-stable' else 'refs/tags/'
+        namespace = 'refs/heads/' if expected in {'ci-stable', 'ci-canary'} else 'refs/tags/'
         if match["path"].partition("@")[2] not in {expected, namespace + expected}:
             raise ValueError("engine ref differs from the actual called workflow")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:

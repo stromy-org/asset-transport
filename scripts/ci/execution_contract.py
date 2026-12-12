@@ -47,6 +47,9 @@ def load_contract(repo: Path) -> dict[str, Any] | None:
         for field in ("owner", "receiver", "exclusion_reason"):
             if field in suite and not suite[field].strip():
                 raise ContractError(f"{suite['id']}: empty {field}")
+        # ORG-PLAN-816 C6: the runaway limit sits above the budget it guards.
+        if "runaway_limit" in suite and suite["runaway_limit"] <= suite["budget"]:
+            raise ContractError(f"{suite['id']}: runaway_limit must exceed budget")
     return data
 
 
