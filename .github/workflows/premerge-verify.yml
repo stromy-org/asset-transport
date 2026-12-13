@@ -1,0 +1,185 @@
+name: premerge-verify
+
+# The merged-tree verifier of a reviewed merge, run here instead of in a machine-wide
+# heavy-run slot on the operator's laptop (stromy-org ORG-PLAN-505 C16/C32; this
+# template since ORG-PLAN-803 F53). Same run-name binding as stromy-org's own
+# `.github/workflows/premerge-verify.yml` and the fastmcp and astro-website templates.
+#
+# `stromy-org/scripts/premerge_review.py` dispatches this workflow with the exact (PR,
+# head, base, merge tree) it computed, waits for the run, and records its verdict on the
+# review (`scripts/premerge_ci_verify.py`). Only `workflow_dispatch` runs of this file on
+# the default branch count, so a PR cannot edit the job that judges it.
+#
+# The same proof as the local run: the job recomputes `git merge-tree --write-tree
+# <base> <head>`, fails unless it equals the tree the review computed, then runs this
+# library's own `scripts/premerge-verify.sh` from that tree (uv sync --all-extras, the
+# suite without the integration marker, a vacuous run fails). A red run holds the merge;
+# a cancelled, skipped or missing run makes the review fall back to the local slot run,
+# never to a pass.
+#
+# Trigger: `workflow_dispatch` only, one run per review. Cost: one job per review, about
+# 2-6 min (uv sync plus the suite): the satellite route (Ubicloud) for a private library,
+# free GitHub hosting for a public one. No MS-A2 placement job: a placement form is not
+# yet one the public-repository runner rule accepts, and a slot would save cents a month.
+#
+# Credentials: a private library that resolves private git dependencies mints a read-only
+# stromy-ci-read token. A public library mints nothing, because its merged tree may come
+# from a fork and runs with only this repository's read-only job token.
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: PR number under review
+        required: true
+        type: string
+      head_sha:
+        description: Full PR head SHA the review fetched
+        required: true
+        type: string
+      base_sha:
+        description: Full base tip SHA the review trial-merged against
+        required: true
+        type: string
+      merge_tree:
+        description: Tree OID of git merge-tree --write-tree base head
+        required: true
+        type: string
+
+run-name: premerge-verify pr=${{ inputs.pr }} head=${{ inputs.head_sha }} base=${{ inputs.base_sha }} tree=${{ inputs.merge_tree }}
+
+# A dispatched run is one review's evidence: never cancelled by another.
+concurrency:
+  group: premerge-verify-${{ inputs.head_sha }}-${{ inputs.base_sha }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: ${{ !github.event.repository.private || vars.CI_MODE_SATELLITE != 'off' }}
+    # The satellite main and tier routes (Ubicloud), then GitHub hosting; a public
+    # repository folds to GitHub hosting.
+    runs-on: ${{ fromJSON((github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (((github.event_name != 'pull_request' || github.event.pull_request.user.login == 'dependabot[bot]') && vars.CI_RUNS_ON_SATELLITE_MAIN) || (github.event_name == 'pull_request' && vars.CI_RUNS_ON_SATELLITE_PR) || vars.CI_RUNS_ON_SATELLITE)) || '"ubuntu-latest"') }}
+    # The local ceiling is 45 min (premerge_review VERIFIER_TIMEOUT_S).
+    timeout-minutes: 15
+    steps:
+      - name: Resolve the merge under review
+        id: what
+        env:
+          IN_PR: ${{ inputs.pr }}
+          IN_HEAD: ${{ inputs.head_sha }}
+          IN_BASE: ${{ inputs.base_sha }}
+          IN_TREE: ${{ inputs.merge_tree }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$IN_PR" =~ ^[1-9][0-9]*$ ]] || { echo "::error::pr is not a PR number"; exit 1; }
+          for v in "$IN_HEAD" "$IN_BASE" "$IN_TREE"; do
+            [[ "$v" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::head, base and merge_tree must be full 40-hex ids"; exit 1; }
+          done
+          { echo "pr=$IN_PR"; echo "head=$IN_HEAD"; echo "base=$IN_BASE"; echo "tree=$IN_TREE"; } >> "$GITHUB_OUTPUT"
+
+      - name: Check out the base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ steps.what.outputs.base }}
+          submodules: false
+          # merge-tree needs the merge base; blobs arrive lazily, only for paths read.
+          fetch-depth: 0
+          filter: blob:none
+          # The read-only job token is installed explicitly by the next step.
+          persist-credentials: false
+
+      - name: Materialize the merge tree and bind it to the review
+        env:
+          PR: ${{ steps.what.outputs.pr }}
+          HEAD_SHA: ${{ steps.what.outputs.head }}
+          BASE_SHA: ${{ steps.what.outputs.base }}
+          WANT_TREE: ${{ steps.what.outputs.tree }}
+          JOB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Blobless clone: merge-tree and checkout fetch blobs lazily from origin, so the
+          # job token (contents: read on this repository only) stays in the local git config.
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$JOB_TOKEN" | base64 -w0)"
+          git config --local http.https://github.com/.extraheader "$auth"
+          git fetch --no-tags --quiet --filter=blob:none origin "+refs/pull/${PR}/head:refs/premerge/head"
+          [[ "$(git rev-parse refs/premerge/head)" == "$HEAD_SHA" ]] \
+            || git cat-file -e "${HEAD_SHA}^{commit}" \
+            || { echo "::error::head ${HEAD_SHA} is not PR #${PR}'s head and is not fetchable"; exit 1; }
+          if ! out="$(git merge-tree --write-tree "$BASE_SHA" "$HEAD_SHA")"; then
+            echo "::error::the merge of ${HEAD_SHA:0:12} into ${BASE_SHA:0:12} conflicts"
+            printf '%s\n' "$out" | head -40
+            exit 1
+          fi
+          tree="$(printf '%s\n' "$out" | head -1)"
+          if [[ -n "$WANT_TREE" && "$tree" != "$WANT_TREE" ]]; then
+            echo "::error::merge tree $tree differs from the reviewed tree $WANT_TREE — not the same merge"
+            exit 1
+          fi
+          commit="$(git -c user.name=premerge -c user.email=premerge@invalid \
+            commit-tree "$tree" -p "$BASE_SHA" -p "$HEAD_SHA" -m "premerge trial merge (unreferenced)")"
+          git checkout --quiet --detach "$commit"
+          echo "merged tree $tree (base ${BASE_SHA:0:12} + head ${HEAD_SHA:0:12}) checked out as ${commit:0:12}"
+
+      - name: Check for stromy-ci-read App credentials
+        id: appcheck
+        if: github.event.repository.private
+        env:
+          CI_READ_APP_ID: ${{ secrets.CI_READ_APP_ID }}
+        shell: bash
+        run: |
+          if [ -n "$CI_READ_APP_ID" ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; fi
+
+      # The internal libraries `uv sync` resolves by git URL (stromy-test-support and
+      # friends), read from the merged tree's pyproject.toml and uv.lock (data, never
+      # code). The token is scoped to exactly those repositories; none mints nothing.
+      - name: Name the internal git dependency repositories
+        id: deps
+        if: github.event.repository.private && steps.appcheck.outputs.present == 'true'
+        env:
+          OWNER: ${{ github.repository_owner }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repos="$( { grep -hoE "github\.com[/:]${OWNER}/[A-Za-z0-9._-]+" pyproject.toml uv.lock 2>/dev/null || true; } \
+            | sed -E "s#^github\.com[/:]${OWNER}/##; s#\.git\$##" | sort -u | paste -sd, -)"
+          echo "repos=${repos}" >> "$GITHUB_OUTPUT"
+          echo "internal git dependencies: ${repos:-none}"
+
+      - name: Read-only token for internal dependencies
+        id: read-token
+        if: github.event.repository.private && steps.deps.outputs.repos != ''
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ secrets.CI_READ_APP_ID }}
+          private-key: ${{ secrets.CI_READ_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.deps.outputs.repos }}
+          permission-contents: read
+
+      - name: Route internal git dependencies through the read token
+        if: github.event.repository.private && steps.deps.outputs.repos != ''
+        env:
+          INTERNAL_LIBS_TOKEN: ${{ steps.read-token.outputs.token }}
+        shell: bash
+        run: |
+          # A job-scoped file, never ~/.gitconfig (see ci.yml).
+          cfg="$RUNNER_TEMP/job.gitconfig"
+          git config --file "$cfg" \
+            url."https://x-access-token:${INTERNAL_LIBS_TOKEN}@github.com/".insteadOf \
+            "https://github.com/"
+          echo "GIT_CONFIG_GLOBAL=$cfg" >> "$GITHUB_ENV"
+
+      # uv reads the interpreter pin from the merged tree's .python-version.
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+
+      - name: Run scripts/premerge-verify.sh on the merged tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -x scripts/premerge-verify.sh || { echo "::error::scripts/premerge-verify.sh missing or not executable in the merged tree"; exit 1; }
+          bash scripts/premerge-verify.sh

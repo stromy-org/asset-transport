@@ -58,16 +58,19 @@ jobs:
       - name: Type check
         run: uv run pyright src/stromy_asset_transport
       - name: Unit tests
+        # `-v` prints every test id with its outcome, so the floor-setting run's
+        # executed ids can be read from the job log (ORG-PLAN-816 AC16); about
+        # one log line per test, no runtime cost.
         run: |
           rm -f .unit-junit.xml
-          uv run pytest tests/unit --junitxml=.unit-junit.xml
+          uv run pytest tests/unit -v --junitxml=.unit-junit.xml
           if [ -f .github/test-contract.yml ]; then
             uv run --no-project --python 3.12 --with pyyaml --with jsonschema python scripts/ci/suite_execution.py --step tests --report .unit-junit.xml --returncode 0
           fi
       - name: Contract tests
         run: |
           rm -f .contract-junit.xml
-          uv run pytest tests/contract --junitxml=.contract-junit.xml
+          uv run pytest tests/contract -v --junitxml=.contract-junit.xml
           if [ -f .github/test-contract.yml ]; then
             uv run --no-project --python 3.12 --with pyyaml --with jsonschema python scripts/ci/suite_execution.py --step contract --report .contract-junit.xml --returncode 0
           fi
@@ -81,7 +84,7 @@ jobs:
             echo "tests/integration holds no tests; nothing to run."
             exit 0
           fi
-          uv run pytest tests/integration
+          uv run pytest tests/integration -v
       - run: uv lock --check
       - run: uv build
 
