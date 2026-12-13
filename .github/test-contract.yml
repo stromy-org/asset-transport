@@ -7,7 +7,7 @@ suites:
     paths: [tests/unit/**]
     source_inputs: [src/**, pyproject.toml, uv.lock]
     required: true
-    minimum_executed: 176
+    minimum_executed: 244
     execution_step: tests
     budget: 60
     runaway_limit: 180
@@ -18,7 +18,7 @@ suites:
     paths: [tests/contract/**]
     source_inputs: [src/**, pyproject.toml, uv.lock]
     required: true
-    minimum_executed: 11
+    minimum_executed: 13
     execution_step: contract
     budget: 60
     runaway_limit: 180
