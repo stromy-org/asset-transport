@@ -80,4 +80,4 @@ markers = [
 ]
 
 [tool.uv.sources]
-stromy-test-support = { git = "https://github.com/stromy-org/stromy-test-support.git", tag = "v0.2.0" }
+stromy-test-support = { git = "https://github.com/stromy-org/stromy-test-support.git", tag = "v0.2.1" }

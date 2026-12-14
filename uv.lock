@@ -513,13 +513,13 @@ dev = [
     { name = "pytest-asyncio", specifier = ">=0.23" },
     { name = "ruff", specifier = ">=0.4" },
     { name = "stromy-asset-transport", extras = ["azure"] },
-    { name = "stromy-test-support", git = "https://github.com/stromy-org/stromy-test-support.git?tag=v0.2.0" },
+    { name = "stromy-test-support", git = "https://github.com/stromy-org/stromy-test-support.git?tag=v0.2.1" },
 ]
 
 [[package]]
 name = "stromy-test-support"
-version = "0.2.0"
-source = { git = "https://github.com/stromy-org/stromy-test-support.git?tag=v0.2.0#f6f12f7885a5ac73713ce886c766cc0d18d9f3c3" }
+version = "0.2.1"
+source = { git = "https://github.com/stromy-org/stromy-test-support.git?tag=v0.2.1#947ea3b94327b1d19a474088a900aecf6f78ebbf" }
 dependencies = [
     { name = "pytest" },
 ]
