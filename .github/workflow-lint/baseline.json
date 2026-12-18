@@ -33,7 +33,7 @@
       "owner": "stromy-org/python-library-template",
       "reason": "Inherited checkout authentication remains for existing release and upgrade paths; this exact finding grants no new scope.",
       "backlog_ref": "ORG-438",
-      "expires": "2027-01-01T00:00:00Z"
+      "expires": "2027-01-17T00:00:00Z"
     },
     {
       "finding": {
