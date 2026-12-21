@@ -31,7 +31,8 @@ permissions:
 
 jobs:
   org-core:
-    runs-on: ubuntu-latest
+    if: ${{ !github.event.repository.private || vars.CI_MODE_SATELLITE != 'off' }}
+    runs-on: ${{ fromJSON((github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (((github.event_name != 'pull_request' || github.event.pull_request.user.login == 'dependabot[bot]') && vars.CI_RUNS_ON_SATELLITE_MAIN) || (github.event_name == 'pull_request' && vars.CI_RUNS_ON_SATELLITE_PR) || vars.CI_RUNS_ON_SATELLITE)) || '"ubuntu-latest"') }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
