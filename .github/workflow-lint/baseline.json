@@ -26,8 +26,8 @@
           }
         ],
         "severity": "Medium",
-        "fragment_sha256": "2310d062fbfe2da07761853251485a1304f38b34f610290356f28a3c5f3ec000",
-        "diagnostic_sha256": "81a1ca9db6d1b8e78592d3ba2b9ed4261e27da7e3512a765e4706a51aadfa367"
+        "fragment_sha256": "dd580804253877cf4fc1ffe3d1ab05734973c0def714a841eb118bce299ac059",
+        "diagnostic_sha256": "cb06ea6a77a40489dabfd1d167be1d673586982897b6c473d28eb8aa1db72df0"
       },
       "count": 1,
       "owner": "stromy-org/python-library-template",
