@@ -5,7 +5,7 @@ description: "Maintain Asset Transport — bump version, cut a release, refresh 
 
 # python-library-maintain — Asset Transport
 
-In-satellite maintainer skill for the **stromy-asset-transport** library. This skill is shipped by the `python-library-template` Copier template — the same content lives in every Python-library satellite and in `stromy-org/.claude/skills/python-library-maintain/` (org mirror, propagated by `scripts/sync-maintainer-skills.sh`).
+In-satellite maintainer skill for the **stromy-asset-transport** library. This skill is shipped by the `python-library-template` Copier template — the same content lives in every Python-library satellite.
 
 ## When to use
 
@@ -17,7 +17,6 @@ In-satellite maintainer skill for the **stromy-asset-transport** library. This s
 ## When NOT to use
 
 - Creating a new library from scratch → org-level `/repo-scaffold python-library`.
-- General Python coding questions → use repo-specific or global skills.
 
 ## Repo layout (recap)
 
@@ -36,7 +35,8 @@ stromy-asset-transport/
 ├── .github/workflows/
 │   ├── ci.yml                      # uses stromy-org reusable workflow
 │   ├── release.yml                 # tag → GH Release + consumer dispatch
-│   └── notify-parent.yml           # push-to-main → stromy-org submodule bump
+│   ├── copier-update.yml           # template updates arrive as a bot PR
+│   └── dependabot-auto-merge.yml, org-core.yml, premerge-verify.yml
 └── scripts/
     └── render-agent-md.py          # AGENTS.md → CLAUDE.md / copilot-instructions.md
 ```
@@ -54,8 +54,8 @@ stromy-asset-transport/
    Run workflow). **Never type a tag.** The tag is an OUTPUT of that workflow,
    computed from `[project].version` — it is created only after the
    default-branch check, the main-ancestry check, lint, types, tests, the
-   lockfile check and the build have all passed. A tag that disagreed with
-   `pyproject.toml` is now unrepresentable rather than merely detected, and
+   lockfile check and the build have all passed. A tag cannot disagree with
+   `pyproject.toml`, and
    dispatching without having bumped the version is refused before anything is
    built. Use `-f dry_run=true` to run every gate and stop short of tagging.
 
@@ -80,7 +80,7 @@ anyone's pin. Releasing is the whole task.
 
 ### Pull template improvements
 
-1. From the lib root: `uvx copier update --trust --skip-answered`.
+1. Template updates normally arrive as the bot's `chore/copier-update` PR; resolve it on its branch. A manual run is the exception, from your own branch at the lib root: `uvx copier@9.18.2 update --trust --skip-answered`.
 2. Review the diff carefully — answers stay; template improvements (CI workflow updates, AGENTS.md.jinja edits, ruff/pyright defaults) propagate.
 3. Resolve conflicts by hand; do NOT regress public API.
 4. Run the full quality stack before committing: `uv sync && uv run pytest && uv run ruff check src/ tests/ && uv run pyright src/stromy_asset_transport/`.
@@ -88,7 +88,7 @@ anyone's pin. Releasing is the whole task.
 ## Critical rules
 
 - Every git commit goes through `/conventional-commit` (inherited skill).
-- AGENTS.md is self-contained — no `@file` imports, no `.claude/rules/` references.
+- AGENTS.md has no `@file` imports.
 - Generated outputs (`CLAUDE.md`, `.github/copilot-instructions.md`) are committed but never hand-edited.
 - Do not commit `.env` files. `.env.example` only.
 - Public API (symbols in `__init__.py.__all__`) is a contract — drift requires a SemVer-major bump and consumer-side updates.
@@ -98,4 +98,3 @@ anyone's pin. Releasing is the whole task.
 
 - Internal-libs release pattern: `stromy-org/infra-docs/ai/internal-libs.md`
 - Template source-of-truth: `stromy-org/scaffolds/python-library-template/template/skills/python-library-maintain/SKILL.md.jinja`
-- Plan: `stromy-org/PLAN_python_library_template.md`
